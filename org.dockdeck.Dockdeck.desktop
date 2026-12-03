@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Dockdeck
+Comment=Gérer conteneurs, images, volumes et réseaux Docker
+Exec=dockdeck
+Icon=org.dockdeck.Dockdeck
+Terminal=false
+Categories=Development;GTK;
+Keywords=docker;container;compose;conteneur;
+StartupNotify=true

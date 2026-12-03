@@ -10,6 +10,7 @@ from urllib.parse import quote
 gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GLib, Gio, Gdk, GObject  # noqa: E402
 
+__version__ = '1.0.0'
 APP_ID = 'org.dockdeck.Dockdeck'
 CONF = os.path.join(GLib.get_user_config_dir(), 'dockdeck.ini')
 # ponytail: socket unix uniquement (DOCKER_HOST tcp:// non géré)
