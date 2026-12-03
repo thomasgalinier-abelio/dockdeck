@@ -20,7 +20,7 @@ Package: dockdeck
 Version: $V
 Architecture: all
 Maintainer: Thomas Galinier
-Depends: python3 (>= 3.9), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.7)
+Depends: python3 (>= 3.9), python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5)
 Recommends: docker.io | docker-ce, docker-compose-v2 | docker-compose-plugin
 Section: admin
 Priority: optional

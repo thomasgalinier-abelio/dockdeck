@@ -10,7 +10,7 @@ from urllib.parse import quote
 gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GLib, Gio, Gdk, GObject  # noqa: E402
 
-__version__ = '1.0.0'
+__version__ = '1.0.1'
 APP_ID = 'org.dockdeck.Dockdeck'
 CONF = os.path.join(GLib.get_user_config_dir(), 'dockdeck.ini')
 # ponytail: socket unix uniquement (DOCKER_HOST tcp:// non géré)
@@ -166,6 +166,27 @@ def parse_stats(s, prev=None):
     return d
 
 
+# Compat libadwaita 1.5 / GTK 4.14 (Ubuntu 24.04) : Spinner et ToggleGroup n'existent qu'à partir d'Adw 1.6 / 1.7
+Spinner = getattr(Adw, 'Spinner', None) or (lambda **kw: Gtk.Spinner(spinning=True, **kw))
+
+
+def toggle_group(items, active, cb):
+    """Adw.ToggleGroup si dispo, sinon boutons liés ; get_active_name() dans les deux cas."""
+    if hasattr(Adw, 'ToggleGroup'):
+        tg = Adw.ToggleGroup(valign=Gtk.Align.CENTER)
+        for name, label in items: tg.add(Adw.Toggle(name=name, label=label))
+        tg.set_active_name(active)
+        tg.connect('notify::active-name', lambda *_: cb())
+        return tg
+    box, btns = Gtk.Box(css_classes=['linked'], valign=Gtk.Align.CENTER), {}
+    for name, label in items:
+        b = btns[name] = Gtk.ToggleButton(label=label, active=name == active, group=next(iter(btns.values()), None))
+        b.connect('toggled', lambda b: b.get_active() and cb())
+        box.append(b)
+    box.get_active_name = lambda: next(n for n, b in btns.items() if b.get_active())
+    return box
+
+
 def sym(name):
     """Icône Adwaita quel que soit le thème (Breeze & co n'ont pas toutes les symboliques)."""
     g = _adw_icon(name)
@@ -218,7 +239,8 @@ def open_dir(win, path):
 # ── Fenêtre principale ──────────────────────────────────────────────────────────────────────
 class Win(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title='Dockdeck', default_width=1180, default_height=760)
+        super().__init__(application=app, title='Dockdeck', default_width=1180, default_height=760,
+                         width_request=360, height_request=400)
         self.data = dict(containers=[], images=[], volumes=[], networks=[], version=None)
         self.df = None; self.df_loading = False
         self.busy = set(); self.query = ''; self.section = 'containers'
@@ -335,7 +357,7 @@ class Win(Adw.ApplicationWindow):
         self.save_conf()
 
     def save_conf(self):
-        try: self.conf.save_to_file(CONF)
+        try: os.makedirs(os.path.dirname(CONF), exist_ok=True); self.conf.save_to_file(CONF)
         except GLib.Error as e: self.fail(e)
 
     def run(self, fn, ok=None, err=None, always=None):
@@ -405,7 +427,7 @@ class Win(Adw.ApplicationWindow):
         self.get_application().send_notification(f'{kind}-{cid}', n)
 
     def offline(self, e):
-        self.banner.set_title(f'Docker est injoignable — {e}')
+        self.banner.set_title(GLib.markup_escape_text(f'Docker est injoignable — {e}'))
         self.banner.set_revealed(True)
 
     def soon(self):
@@ -494,7 +516,7 @@ class Win(Adw.ApplicationWindow):
         box = self.pages[self.section]
         clear(box)
         if not self.data['version']:
-            return box.append(Adw.Spinner(width_request=32, height_request=32, vexpand=True, valign=Gtk.Align.CENTER))
+            return box.append(Spinner(width_request=32, height_request=32, vexpand=True, valign=Gtk.Align.CENTER))
         getattr(self, 'render_' + self.section)(box)
 
     def empty(self, box, icon, title, desc=''):
@@ -535,7 +557,7 @@ class Win(Adw.ApplicationWindow):
             for p in stopped:
                 r = row(p, tilde(known[p].get('wd')))
                 r.add_prefix(dot(None))
-                if 'proj:' + p in self.busy: r.add_suffix(Adw.Spinner())
+                if 'proj:' + p in self.busy: r.add_suffix(Spinner())
                 else:
                     r.add_suffix(btn('media-playback-start-symbolic', 'Lancer (up -d)', 'win.proj-up', p))
                     r.add_suffix(menu_btn([('Ouvrir le fichier compose', 'win.proj-file'),
@@ -553,7 +575,7 @@ class Win(Adw.ApplicationWindow):
     def proj_actions(self, proj, run, total):
         b = hbox()
         if 'proj:' + proj in self.busy or self.busy & {c['Id'] for c in self.proj_ctrs(proj)}:
-            b.append(Adw.Spinner()); return b
+            b.append(Spinner()); return b
         if run < total: b.append(btn('media-playback-start-symbolic', 'Démarrer le projet', 'win.proj-start', proj))
         if run:
             b.append(btn('media-playback-stop-symbolic', 'Arrêter le projet', 'win.proj-stop', proj))
@@ -586,7 +608,7 @@ class Win(Adw.ApplicationWindow):
     def ctr_buttons(self, c, menu=True):
         cid = c['Id']; b = hbox()
         if cid in self.busy:
-            b.append(Adw.Spinner()); return b
+            b.append(Spinner()); return b
         if c['State'] in ('running', 'restarting'):
             b.append(btn('media-playback-stop-symbolic', 'Arrêter', 'win.ctr-stop', cid))
             b.append(btn('view-refresh-symbolic', 'Redémarrer', 'win.ctr-restart', cid))
@@ -714,12 +736,8 @@ class Win(Adw.ApplicationWindow):
 
     def render_stats(self, box):
         if not self.res_box:
-            tg = Adw.ToggleGroup(valign=Gtk.Align.CENTER)
-            for name, label in (('cpu', 'Processeur'), ('mem', 'Mémoire'), ('net', 'Réseau')):
-                tg.add(Adw.Toggle(name=name, label=label))
-            tg.set_active_name('cpu')
-            tg.connect('notify::active-name', lambda *_: self.res_draw())
-            self.res_sort = tg
+            self.res_sort = tg = toggle_group((('cpu', 'Processeur'), ('mem', 'Mémoire'), ('net', 'Réseau')),
+                                              'cpu', self.res_draw)
             self.res_total = Gtk.Label(xalign=0, hexpand=True, wrap=True, css_classes=['dim-label'])
             self.res_list = Gtk.ListBox(css_classes=['boxed-list'], selection_mode=Gtk.SelectionMode.NONE)
             self.res_list.set_sort_func(lambda a, b: (self.res_val(b) > self.res_val(a)) - (self.res_val(b) < self.res_val(a)))
@@ -844,7 +862,7 @@ class Win(Adw.ApplicationWindow):
         if not groups: return self.empty(box, 'drive-harddisk-symbolic', 'Aucun volume')
         unused = [v['Name'] for v in vols if v['Name'] not in users]
         if not self.df:
-            box.append(hbox(Adw.Spinner(), Gtk.Label(label='Calcul des tailles… (quelques secondes)',
+            box.append(hbox(Spinner(), Gtk.Label(label='Calcul des tailles… (quelques secondes)',
                                                      css_classes=['dim-label']), spacing=12))
         elif unused:
             freed = sum(max(sizes.get(n, {}).get('Size', 0), 0) for n in unused)
@@ -919,7 +937,7 @@ class Win(Adw.ApplicationWindow):
         self.wtitle.set_title('Système'); self.wtitle.set_subtitle(f"Docker {v.get('Version', '')}")
         df = self.df
         if df is None:
-            box.append(hbox(Adw.Spinner(), Gtk.Label(label="Calcul de l'espace disque… (quelques secondes)",
+            box.append(hbox(Spinner(), Gtk.Label(label="Calcul de l'espace disque… (quelques secondes)",
                                                      css_classes=['dim-label']), spacing=12))
         else:
             imgs, vols = df.get('Images') or [], df.get('Volumes') or []
@@ -981,6 +999,9 @@ PRUNE_TXT = {
 }
 
 
+ACCENT_15 = Gdk.RGBA(); ACCENT_15.parse('#3584e4')  # bleu Adwaita, Adw < 1.6 sans couleur d'accent
+
+
 class Spark(Gtk.DrawingArea):
     """Mini-graphe des 60 dernières secondes, échelle automatique (plancher `floor`)."""
 
@@ -994,7 +1015,8 @@ class Spark(Gtk.DrawingArea):
 
     def draw(self, _a, cr, w, h):
         if len(self.vals) < 2: return
-        c = Adw.StyleManager.get_default().get_accent_color_rgba()
+        sm = Adw.StyleManager.get_default()
+        c = sm.get_accent_color_rgba() if hasattr(sm, 'get_accent_color_rgba') else ACCENT_15
         top, step = max(max(self.vals) * 1.15, self.floor), w / (self.vals.maxlen - 1)
         pts = [(w - (len(self.vals) - 1 - i) * step, h - 1 - v / top * (h - 3)) for i, v in enumerate(self.vals)]
         cr.move_to(pts[0][0], h)
@@ -1243,7 +1265,7 @@ class VolumeBrowser(Adw.NavigationPage):
         self.win, self.vol, self.vtitle, self.path = win, vol, title, path
         self.group = Adw.PreferencesGroup()
         self.page = Adw.PreferencesPage(); self.page.add(self.group)
-        self.group.add(Adw.Spinner(height_request=48))
+        self.group.add(Spinner(height_request=48))
         hb = Adw.HeaderBar(title_widget=Adw.WindowTitle(title=title, subtitle=path))
         tv = Adw.ToolbarView(content=self.page); tv.add_top_bar(hb)
         self.set_child(tv)
@@ -1264,7 +1286,7 @@ class VolumeBrowser(Adw.NavigationPage):
 
     def failed(self, e):
         self.page.remove(self.group)
-        self.page.add(Adw.PreferencesGroup(description=f'Impossible de lire le volume : {e}'))
+        self.page.add(Adw.PreferencesGroup(description=GLib.markup_escape_text(f'Impossible de lire le volume : {e}')))
 
     def fill(self, entries):
         self.page.remove(self.group)
@@ -1474,7 +1496,9 @@ class App(Adw.Application):
 
     def do_startup(self):
         Adw.Application.do_startup(self)
-        p = Gtk.CssProvider(); p.load_from_string(CSS)
+        css = CSS if Adw.get_minor_version() >= 6 else \
+            re.sub(r'var\(--([a-z-]+)\)', lambda m: '@' + m[1].replace('-', '_'), CSS)  # Adw 1.5 : @named_color
+        p = Gtk.CssProvider(); p.load_from_string(css)
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), p,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         q = Gio.SimpleAction(name='quit'); q.connect('activate', lambda *_: self.quit())
